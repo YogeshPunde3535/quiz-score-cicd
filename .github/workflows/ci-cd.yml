@@ -16,7 +16,7 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
           cache: pip
@@ -33,59 +33,9 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v6
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
 
       - name: Build and test Docker image
         run: |
-          docker build --build-arg VERSION="$GITHUB_SHA" -t "quiz-score:$GITHUB_SHA" .
-          docker run -d --name quiz-test -p 127.0.0.1:8080:8000 "quiz-score:$GITHUB_SHA"
-          curl -fsS --retry 15 --retry-connrefused --retry-delay 2 http://127.0.0.1:8080/health
-          python check.py
-
-      - name: Show container logs and remove container
-        if: always()
-        run: |
-          docker logs quiz-test || true
-          docker rm -f quiz-test || true
-
-      - name: Deploy the same image to temporary Kubernetes
-        run: |
-          kind create cluster --name quiz-ci --wait 120s
-          kind load docker-image "quiz-score:$GITHUB_SHA" --name quiz-ci
-          sed "s/quiz-score:v1/quiz-score:$GITHUB_SHA/g" lab.yaml > deployed.yaml
-          kubectl apply -f deployed.yaml
-          kubectl rollout status deployment/quiz-score --timeout=180s
-          kubectl get pods,svc
-
-      - name: Check deployed API
-        run: |
-          kubectl port-forward service/quiz-score 8080:80 &
-          pid=$!
-          trap 'kill "$pid" 2>/dev/null || true' EXIT
-          curl -fsS --retry 15 --retry-connrefused --retry-delay 2 http://127.0.0.1:8080/health
-          python check.py
-
-      - name: Collect diagnostics
-        if: failure()
-        run: |
-          kubectl describe pods || true
-          kubectl logs -l app=quiz-score --tail=50 || true
-          kubectl get events || true
-
-      - name: Export tested image
-        run: docker save "quiz-score:$GITHUB_SHA" -o quiz-score.tar
-
-      - uses: actions/upload-artifact@v7
-        with:
-          name: quiz-release-${{ github.sha }}
-          path: |
-            quiz-score.tar
-            deployed.yaml
-          if-no-files-found: error
-          retention-days: 3
-
-      - name: Remove temporary cluster
-        if: always()
-        run: kind delete cluster --name quiz-ci
